@@ -1,0 +1,11 @@
+{
+	auto_https disable_redirects
+	default_sni {$SITE_ADDRESS}
+}
+# SITE_ADDRESS = the server's IP or hostname that the browser uses. "tls internal" = Caddy's own CA (self-signed).
+{$SITE_ADDRESS}:8443 {
+	tls internal
+	reverse_proxy lpp:7860 {
+		flush_interval -1
+	}
+}

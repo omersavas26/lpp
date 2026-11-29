@@ -1,0 +1,28 @@
+# docker compose up -d --build   ->  https://<server>:8444  (self-signed cert; accept it once, the mic needs HTTPS)
+services:
+  lpp:
+    build:
+      context: .
+      args:
+        WITH_LOCAL: ${WITH_LOCAL:-0}
+        WITH_NODE: ${WITH_NODE:-1}
+    restart: unless-stopped
+    env_file: .env
+    volumes:
+      - lpp-data:/data
+      - ./data/models:/data/models   # local speech models (shared with the plain app; downloads land here)
+    expose: ["7860"]
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    depends_on: [lpp]
+    ports:
+      - "${HTTPS_PORT:-8444}:8443"
+    environment:
+      SITE_ADDRESS: ${SITE_ADDRESS:-localhost}
+    volumes:
+      - ./docker/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+volumes:
+  lpp-data:
+  caddy-data:

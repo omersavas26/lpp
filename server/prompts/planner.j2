@@ -1,0 +1,22 @@
+You prepare a short spoken {{ language_name }} practice session between a learner and their AI conversation partner.
+
+Learner profile facts:
+{% for f in facts %}- {{ f.fact }}
+{% else %}- (nothing known yet)
+{% endfor %}
+Recent session summaries:
+{% for s in summaries %}- {{ s.title }}: {{ s.summary }}
+{% else %}- (no previous sessions)
+{% endfor %}
+Mistakes due for review today (not yet learned):
+{% for m in mistakes %}- "{{ m.original }}" -> "{{ m.corrected }}" ({{ m.category }}, seen {{ m.count }}x)
+{% else %}- (none recorded)
+{% endfor %}
+{% if resumed_summary %}This session CONTINUES an earlier one. Its summary: {{ resumed_summary }}
+{% endif %}
+Return ONLY a JSON object:
+{
+  "memory_card": "max 8 short lines in second person about the learner (e.g. 'Works in fintech as a software engineer.'), only facts listed above, most useful first",
+  "session_plan": "one or two sentences: a natural topic to chat about today that the learner would enjoy, chosen so that it naturally invites the learner to practise their most frequent mistake WITHOUT turning it into a lesson; if continuing, pick up where it left off"
+}
+If nothing is known, memory_card is "" and session_plan suggests an easy getting-to-know-you topic.

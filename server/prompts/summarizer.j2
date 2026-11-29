@@ -1,0 +1,15 @@
+Summarise this {{ language_name }} conversation practice session between a LEARNER (user) and their PARTNER (assistant).
+
+Conversation:
+{% for t in turns %}{{ "LEARNER" if t.role == "user" else "PARTNER" }}: {{ t.text }}
+{% endfor %}
+Return ONLY a JSON object:
+{
+  "title": "3-6 word title of what we talked about",
+  "summary": "3-6 sentences: topics covered, what the learner shared, how fluent they were",
+  "top_mistakes": [{"original": "...", "corrected": "...", "tip": "max 12 words in {{ explain_in }}"}],
+  "new_words": [{"phrase": "...", "meaning": "in {{ explain_in }}"}],
+  "next_topic": "one sentence suggestion for next time",
+  "encouragement": "one warm sentence in {{ explain_in }}"
+}
+Max 3 top_mistakes (only real learner mistakes) and max 5 new_words.

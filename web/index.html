@@ -1,0 +1,357 @@
+<!doctype html>
+<html lang="en" data-theme="aurora">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <title>LPP · Language Practice Partner</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 16 16%22%3E%3Cdefs%3E%3ClinearGradient id=%22g%22 x1=%220%22 y1=%220%22 x2=%221%22 y2=%221%22%3E%3Cstop offset=%220%22 stop-color=%22%238b5cf6%22/%3E%3Cstop offset=%221%22 stop-color=%22%2322d3ee%22/%3E%3C/linearGradient%3E%3C/defs%3E%3Ccircle cx=%228%22 cy=%228%22 r=%227%22 fill=%22url(%23g)%22/%3E%3C/svg%3E" />
+  <script>try { document.documentElement.dataset.theme = localStorage.getItem("ep.theme") || "aurora"; } catch (_) {}</script>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand"><span class="logo" aria-hidden="true"></span><span><span class="brand-long">Language Practice </span><b>Partner</b></span></div>
+    <nav class="tabs" aria-label="Sections">
+      <button class="tab active" data-tab="talk"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a3 3 0 0 1 3 3v6a3 3 0 0 1-6 0V6a3 3 0 0 1 3-3zm-7 9a7 7 0 0 0 14 0M12 19v3"/></svg><span>Talk</span></button>
+      <button class="tab" data-tab="sessions"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v11H8l-4 4z"/></svg><span>Sessions</span></button>
+      <button class="tab" data-tab="memory"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4a8 8 0 1 0 8 8M12 8v4l3 2M20 4v4h-4"/></svg><span>Memory</span></button>
+      <button class="tab" data-tab="settings"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/></svg><span>Settings</span></button>
+    </nav>
+    <label class="theme-pick" title="Interface language">
+      <span class="sr-only">Interface language</span>
+      <select id="uiLang"><option value="en">EN</option><option value="tr">TR</option></select>
+    </label>
+    <label class="theme-pick" title="Theme">
+      <span class="sr-only">Theme</span>
+      <select id="themeSelect">
+        <option value="aurora">Aurora</option>
+        <option value="midnight">Midnight</option>
+        <option value="sunset">Sunset</option>
+        <option value="daylight">Daylight</option>
+      </select>
+    </label>
+  </header>
+
+  <main>
+    <!-- ============================ TALK ============================ -->
+    <section id="tab-talk" class="panel active">
+      <div class="statbar" aria-label="Live stats">
+        <div class="stat" title="Length of this session"><span>Session</span><b id="st-time">0:00</b></div>
+        <div class="stat" title="Words you said this session · your speaking pace in words per minute"><span>Your words</span><b><span id="st-words">0</span><small id="st-wpm"></small></b></div>
+        <div class="stat" title="Mistakes noted this session (see Memory)"><span>Mistakes</span><b id="st-mistakes">0</b></div>
+        <div class="stat" id="st-tokens-box" title="LLM tokens this session"><span>Tokens</span><b id="st-tokens">0</b></div>
+        <div class="stat" title="All your practice time"><span>Practice total</span><b id="st-total">–</b></div>
+        <div class="stat sys" id="st-sys-box" title="CPU and memory">
+          <div class="sys-row"><span>CPU</span><i class="meter"><i id="st-cpu-bar"></i></i><b id="st-cpu">–</b></div>
+          <div class="sys-row"><span>RAM</span><i class="meter"><i id="st-ram-bar"></i></i><b id="st-ram">–</b></div>
+        </div>
+      </div>
+
+      <div class="talk-grid">
+        <div class="talk-main">
+          <div class="card stage">
+            <button id="orb" class="orb idle" title="Start / end session">
+              <span class="orb-glow"></span>
+              <span class="orb-ring"></span>
+              <span class="orb-core"><span class="orb-label" id="orbLabel">Start</span></span>
+            </button>
+            <div class="status" id="status" role="status">Press start and just talk.</div>
+            <div class="resume-banner hidden" id="resumeBanner">
+              Continuing: <b id="resumeTitle"></b>
+              <button class="link" id="resumeCancel">start fresh instead</button>
+            </div>
+            <div class="talk-controls">
+              <label class="speed" title="How fast your partner speaks">
+                <span>Voice speed</span>
+                <input type="range" id="speedRange" min="0.6" max="1.3" step="0.05" value="0.9" />
+                <output id="speedVal">0.90×</output>
+              </label>
+              <label class="mic-pick"><span>Mic</span><select id="micSelect"><option value="">System default</option></select></label>
+            </div>
+            <div class="talk-controls">
+              <label class="switch"><input type="checkbox" id="bargeIn" checked /> <span>Allow interrupting</span></label>
+              <label class="switch"><input type="checkbox" id="showTranscript" checked /> <span>Show transcript</span></label>
+              <button class="ghost small-btn" id="muteBtn" disabled>Mute mic</button>
+            </div>
+          </div>
+          <div class="card chat">
+            <div id="transcript" class="transcript"><p class="empty">Your conversation shows up here.</p></div>
+            <form id="textForm" class="text-form">
+              <input id="textInput" placeholder="Stuck? Type here instead…" autocomplete="off" disabled />
+              <button type="submit" class="primary" disabled id="textSend">Send</button>
+            </form>
+          </div>
+        </div>
+
+        <aside class="talk-side">
+          <div class="card">
+            <h3><span class="dot"></span>Today's plan</h3>
+            <p id="planText" class="muted">Appears when a session starts.</p>
+          </div>
+          <div class="card">
+            <h3><span class="dot"></span>What your partner knows</h3>
+            <pre id="memoryCard" class="muted small">—</pre>
+          </div>
+          <div class="card">
+            <h3><span class="dot"></span>Background agents</h3>
+            <div id="agents" class="chips"><span class="muted small">idle</span></div>
+          </div>
+          <div class="card">
+            <h3><span class="dot"></span>Latency <span class="muted small">last reply</span></h3>
+            <div id="metrics" class="metrics muted small">—</div>
+          </div>
+        </aside>
+      </div>
+    </section>
+
+    <!-- ============================ SESSIONS ============================ -->
+    <section id="tab-sessions" class="panel">
+      <div class="section-head">
+        <h2>Sessions</h2>
+        <button class="primary" id="newSessionBtn">New session</button>
+      </div>
+      <div id="sessionList" class="list"></div>
+    </section>
+
+    <!-- ============================ MEMORY ============================ -->
+    <section id="tab-memory" class="panel">
+      <div class="section-head">
+        <h2>Memory</h2>
+        <div class="row wrap-sm">
+          <a class="ghost button" href="/api/memory/export" download>Export JSON</a>
+          <select id="resetScope">
+            <option value="transcripts">Delete all transcripts</option>
+            <option value="facts">Delete profile facts</option>
+            <option value="mistakes">Delete mistake log</option>
+            <option value="notes">Delete notes</option>
+            <option value="vocab">Delete vocabulary</option>
+            <option value="sessions">Delete all sessions</option>
+            <option value="all">Reset EVERYTHING</option>
+          </select>
+          <button class="danger" id="resetBtn">Delete</button>
+        </div>
+      </div>
+      <p class="muted small" id="memStats"></p>
+      <div class="card">
+        <h3><span class="dot"></span>Progress <span class="muted small">mistakes per 10 of your turns, by session (lower is better)</span></h3>
+        <div id="progressChart" class="chart"></div>
+        <div id="progressInfo" class="small muted"></div>
+      </div>
+      <div class="mem-grid">
+        <div class="card"><h3><span class="dot"></span>About you</h3><div id="mem-facts" class="list compact"></div>
+          <form class="add-form" data-kind="facts"><input placeholder="Add a fact about yourself…" /><button class="ghost">Add</button></form></div>
+        <div class="card"><h3><span class="dot"></span>Mistake log</h3><div id="mem-mistakes" class="list compact"></div></div>
+        <div class="card"><h3><span class="dot"></span>Important things (notes)</h3><div id="mem-notes" class="list compact"></div>
+          <form class="add-form" data-kind="notes"><input placeholder="Add a note…" /><button class="ghost">Add</button></form></div>
+        <div class="card"><h3><span class="dot"></span>Vocabulary</h3><div id="mem-vocab" class="list compact"></div></div>
+      </div>
+    </section>
+
+    <!-- ============================ SETTINGS ============================ -->
+    <section id="tab-settings" class="panel">
+      <div class="section-head">
+        <h2>Settings</h2>
+        <div class="row">
+          <span class="muted small" id="saveState"></span>
+          <button class="primary" id="saveBtn">Save</button>
+        </div>
+      </div>
+
+      <div class="card" id="sysCard">
+        <h3><span class="dot"></span>This computer</h3>
+        <div id="sysInfo" class="small muted">loading…</div>
+        <div class="row wrap">
+          <span class="small">Quick profiles:</span>
+          <button class="ghost" data-profile="light" title="Cloud STT + Edge TTS. Minimal RAM.">Light (cloud voice)</button>
+          <button class="ghost" data-profile="balanced" title="Local whisper base.en + Kokoro int8 on CPU.">Balanced (CPU)</button>
+          <button class="ghost" data-profile="full_local_gpu" title="Local whisper large-v3-turbo on CUDA + Kokoro.">Full local (GPU)</button>
+        </div>
+      </div>
+
+      <div class="settings-grid">
+        <div class="card wide">
+          <h3><span class="dot"></span>Providers <span class="muted small">saved OpenAI-compatible endpoints; pick one per job below</span></h3>
+          <div id="providerList"></div>
+          <div class="row"><button class="ghost" id="addProvider">+ Add provider</button><span class="muted small" id="providerNote"></span></div>
+        </div>
+
+        <div class="card wide">
+          <h3><span class="dot"></span>Tools <span class="muted small">things the partner can do mid-conversation: it says what it is doing, runs the tool, then answers</span></h3>
+          <div id="toolList"></div>
+          <h3 class="mt"><span class="dot"></span>MCP servers <span class="muted small">add MCP servers (remote HTTP, or a command run inside the container) to bring in more tools</span></h3>
+          <div id="mcpList"></div>
+          <div class="row"><button class="ghost" id="addMcp">+ Add MCP server</button><button class="ghost" id="refreshTools">Refresh tools</button><span class="muted small" id="toolNote"></span></div>
+        </div>
+
+        <div class="card">
+          <h3><span class="dot"></span>Conversation LLM <span class="muted small">OpenAI-compatible</span></h3>
+          <label>Saved provider <select data-path="llm.chat.provider_id" class="prov-select"></select></label>
+          <label>Model <input data-path="llm.chat.model" data-models placeholder="e.g. llama-3.3-70b-versatile, qwen2.5:7b" /></label>
+          <div class="row">
+            <label>Temperature <input type="number" step="0.1" min="0" max="2" data-path="llm.chat.temperature" data-type="number" /></label>
+            <label>Max tokens <input type="number" data-path="llm.chat.max_tokens" data-type="number" /></label>
+          </div>
+          <div class="row"><button class="ghost" data-test="llm_chat">Test</button><span class="test-result" data-result="llm_chat"></span></div>
+        </div>
+
+        <div class="card">
+          <h3><span class="dot"></span>Background agents LLM</h3>
+          <label class="switch"><input type="checkbox" data-path="llm.background.same_as_chat" /> <span>Same as conversation LLM</span></label>
+          <div data-own="llm.background.same_as_chat">
+            <label>Saved provider <select data-path="llm.background.provider_id" class="prov-select"></select></label>
+            <label>Model <input data-path="llm.background.model" data-models placeholder="e.g. llama-3.3-70b-versatile, qwen2.5:7b" /></label>
+            <label>Temperature <input type="number" step="0.1" min="0" max="2" data-path="llm.background.temperature" data-type="number" /></label>
+          </div>
+          <div class="row"><button class="ghost" data-test="llm_background">Test</button><span class="test-result" data-result="llm_background"></span></div>
+        </div>
+
+        <div class="card">
+          <h3><span class="dot"></span>Speech to text</h3>
+          <label>Provider
+            <select data-path="stt.provider">
+              <option value="local_whisper">Local (faster-whisper)</option>
+              <option value="openai_compatible">OpenAI-compatible API (Groq, OpenAI…)</option>
+            </select>
+          </label>
+          <div data-show="stt.provider=local_whisper">
+            <label>Model
+              <select data-path="stt.local_whisper.model">
+                <option>tiny.en</option><option>base.en</option><option>small.en</option><option>medium.en</option>
+                <option>tiny</option><option>base</option><option>small</option><option>medium</option>
+                <option>large-v3-turbo</option><option>distil-large-v3</option>
+              </select>
+            </label>
+            <div class="row">
+              <label>Device <select data-path="stt.local_whisper.device"><option>auto</option><option>cpu</option><option>cuda</option></select></label>
+              <label>Precision <select data-path="stt.local_whisper.compute_type"><option>auto</option><option>int8</option><option>float16</option><option>int8_float16</option></select></label>
+            </div>
+            <p class="muted small">".en" models are English-only and faster. For other languages pick a model without ".en".</p>
+          </div>
+          <div data-show="stt.provider=openai_compatible">
+            <label>Saved provider <select data-path="stt.openai_compatible.provider_id" class="prov-select"></select></label>
+            <label>Model <input data-path="stt.openai_compatible.model" data-models /></label>
+          </div>
+          <div class="row"><button class="ghost" data-test="stt">Test</button><span class="test-result" data-result="stt"></span></div>
+        </div>
+
+        <div class="card">
+          <h3><span class="dot"></span>Text to speech</h3>
+          <div class="row">
+            <label>Provider
+              <select data-path="tts.provider">
+                <option value="kokoro">Local Kokoro (CPU friendly)</option>
+                <option value="piper">Local Piper (offline, many languages)</option>
+                <option value="edge">Edge online voices (free, no key)</option>
+                <option value="openai_compatible">OpenAI-compatible API</option>
+              </select>
+            </label>
+            <label>Speaking speed <input type="number" step="0.05" min="0.6" max="1.3" data-path="tts.speed" data-type="number" /></label>
+          </div>
+          <div data-show="tts.provider=kokoro">
+            <div class="row">
+              <label>Voice <input data-path="tts.kokoro.voice" list="kokoroVoices" /></label>
+              <label>Model <select data-path="tts.kokoro.variant"><option value="int8">int8 (~90 MB, low RAM)</option><option value="fp32">fp32 (~310 MB)</option></select></label>
+            </div>
+            <p class="muted small">First use downloads the model. Kokoro has no Turkish or Arabic voice: use Piper or Edge for those.</p>
+          </div>
+          <div data-show="tts.provider=piper">
+            <label>Voice <input data-path="tts.piper.voice" list="piperVoices" placeholder="tr_TR-dfki-medium" /></label>
+            <p class="muted small">Offline voices (~60 MB each, downloaded on first use). The list follows the practice language.</p>
+          </div>
+          <div data-show="tts.provider=edge">
+            <label>Voice <input data-path="tts.edge.voice" list="edgeVoices" /></label>
+          </div>
+          <div data-show="tts.provider=openai_compatible">
+            <label>Saved provider <select data-path="tts.openai_compatible.provider_id" class="prov-select"></select></label>
+            <div class="row">
+              <label>Model <input data-path="tts.openai_compatible.model" data-models /></label>
+              <label>Voice <input data-path="tts.openai_compatible.voice" /></label>
+            </div>
+          </div>
+          <div class="row"><button class="ghost" data-test="tts">Test (plays a sample)</button><span class="test-result" data-result="tts"></span></div>
+        </div>
+
+        <div class="card">
+          <h3><span class="dot"></span>Conversation</h3>
+          <div class="row">
+            <label>Practice language
+              <select data-path="conversation.language">
+                <option value="en">English</option><option value="ar">Arabic</option><option value="tr">Turkish</option>
+              </select>
+            </label>
+          </div>
+          <label>Your native language <input data-path="conversation.native_language" /></label>
+          <div class="row">
+            <label>Partner name <input data-path="conversation.partner_name" /></label>
+            <label>Your level
+              <select data-path="conversation.level"><option>A2</option><option>B1</option><option>B2</option><option>C1</option><option>C2</option></select>
+            </label>
+          </div>
+          <label>Partner persona <input data-path="conversation.persona" /></label>
+          <label>Corrections
+            <select data-path="conversation.correction_mode">
+              <option value="recast">Natural (rephrase correctly, don't interrupt)</option>
+              <option value="immediate">Immediate (correct then continue)</option>
+              <option value="end_of_session">Only in the end-of-session summary</option>
+            </select>
+          </label>
+          <label>Background noise filter
+            <select data-path="audio.noise_filter">
+              <option value="off">Off</option>
+              <option value="gate">Ignore clips that are only noise (recommended)</option>
+              <option value="clean">Ignore noise-only clips and clean the audio</option>
+            </select>
+          </label>
+          <p class="muted small">Runs on the server CPU (RNNoise, a few % of one core). "Clean" can slightly hurt recognition on very noisy audio; try it if "ignore" is not enough.</p>
+          <label>Turns kept in context <input type="number" data-path="conversation.history_turns" data-type="number" /></label>
+          <label class="switch"><input type="checkbox" data-path="conversation.smart_turn" /> <span>Wait when I sound unfinished ("…and", "because", a comma)</span></label>
+          <label>Extra wait for unfinished sentences (ms) <input type="number" step="100" data-path="conversation.turn_wait_ms" data-type="number" /></label>
+        </div>
+
+        <div class="card">
+          <h3><span class="dot"></span>Language support <span class="muted small">what each voice engine offers for the practice language</span></h3>
+          <div id="langSupport" class="lang-support small muted">loading…</div>
+        </div>
+
+        <div class="card">
+          <h3><span class="dot"></span>Memory &amp; resources</h3>
+          <label class="switch"><input type="checkbox" data-path="memory.enabled" /> <span>Memory &amp; background agents on</span></label>
+          <div class="row">
+            <label>Extract every N turns <input type="number" data-path="memory.extract_every_turns" data-type="number" /></label>
+            <label>Keep transcripts (days) <input type="number" data-path="memory.transcript_retention_days" data-type="number" /></label>
+          </div>
+          <div class="row">
+            <label>Unload local models after idle (min) <input type="number" data-path="resources.unload_after_minutes" data-type="number" /></label>
+            <label>Low free RAM level (MB) <input type="number" data-path="resources.low_ram_warning_mb" data-type="number" /></label>
+          </div>
+          <label class="switch"><input type="checkbox" data-path="resources.auto_light_on_low_ram" /> <span>Use the Light profile for a session when free RAM is below that (needs a cloud STT key)</span></label>
+          <h3 class="mt"><span class="dot"></span>Embeddings <span class="muted small">optional, for semantic memory search</span></h3>
+          <label class="switch"><input type="checkbox" data-path="embeddings.enabled" /> <span>Use embeddings</span></label>
+          <label>Saved provider <select data-path="embeddings.provider_id" class="prov-select"></select></label>
+          <label>Model <input data-path="embeddings.model" data-models /></label>
+          <div class="row"><button class="ghost" data-test="embeddings">Test</button><span class="test-result" data-result="embeddings"></span></div>
+          <p class="muted small">Without embeddings, memory search uses fast full-text search. Keys are stored in: <b id="secretsBackend"></b>.</p>
+        </div>
+      </div>
+      <div class="row end"><button class="ghost" id="resetSettings">Reset settings to defaults</button></div>
+    </section>
+  </main>
+
+  <!-- summary modal -->
+  <div id="modal" class="modal hidden">
+    <div class="modal-box">
+      <button class="close" id="modalClose" aria-label="Close">×</button>
+      <div id="modalBody"></div>
+    </div>
+  </div>
+
+  <datalist id="kokoroVoices"></datalist>
+  <datalist id="edgeVoices"></datalist>
+  <datalist id="piperVoices"></datalist>
+
+  <script src="vendor/ort/ort.wasm.min.js"></script>
+  <script src="vendor/vad/bundle.min.js"></script>
+  <script src="i18n.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

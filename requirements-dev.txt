@@ -1,0 +1,4 @@
+-r requirements.txt
+websockets>=12
+pyflakes
+playwright
