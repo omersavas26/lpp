@@ -106,6 +106,8 @@ class VoiceConnection:
         self._send_lock = asyncio.Lock()
         self._ended = False
         self._saved_tokens, self._saved_at = 0, time.time()
+        self.dropped_reply = False   # a reply was cancelled before it said a word (barge-in on noise): answer again
+        self._reply_output = False
         self.pacer = TtsPacer()  # learns how fast the current voice synthesises
         self.pending_text = ""  # an utterance that sounded unfinished, waiting for more speech
         self.pending_task: asyncio.Task | None = None
@@ -114,6 +116,13 @@ class VoiceConnection:
     async def send_json(self, msg: dict):
         async with self._send_lock:
             await self.ws.send_text(json.dumps(msg, ensure_ascii=False))
+
+    async def stage(self, name: str, **kw):
+        """Tell the browser what we are waiting for right now (stt / hold / llm / tool / voice / idle)."""
+        await self.send_json({"type": "stage", "name": name, **kw})
+
+    def _busy(self) -> bool:
+        return bool((self.reply_task and not self.reply_task.done()) or self.pending_task)
 
     async def send_audio(self, header: dict, audio: bytes):
         h = json.dumps(header).encode()
@@ -154,13 +163,15 @@ class VoiceConnection:
                 data = json.loads(msg.get("text") or "{}")
                 t = data.get("type")
                 if t == "start":
-                    await self.on_start(data.get("session_id"))
+                    await self.on_start(data.get("session_id"), bool(data.get("reconnect")))
                 elif t == "text" and self.state:
                     await self.on_user_text(self._take_pending(str(data.get("text", "")).strip()), stt_ms=None)
                 elif t == "speech_start":
                     # The learner kept talking: give the held utterance time to be completed.
                     if self.pending_task:
                         self._hold(5000)
+                elif t == "ping":
+                    await self.send_json({"type": "pong"})
                 elif t == "interrupt":
                     await self.interrupt()
                 elif t == "end":
@@ -204,7 +215,7 @@ class VoiceConnection:
             await self.send_json({"type": "notice", "text": f"Low free RAM ({free} MB): using the Light profile "
                                   "(cloud speech-to-text + Edge voice) for this session."})
 
-    async def on_start(self, session_id: str | None):
+    async def on_start(self, session_id: str | None, reconnect: bool = False):
         await self._maybe_go_light()
         s = self.settings()
         resumed_summary = None
@@ -222,7 +233,12 @@ class VoiceConnection:
         self.state = st
         self._saved_tokens, self._saved_at = 0, time.time()
         await self.send_json({"type": "session", "session": self.db.get_session(st.session_id), "resumed": st.resumed,
-                              "history": st.history, "totals": self.db.totals()})
+                              "history": st.history, "totals": self.db.totals(), "reconnected": reconnect and st.resumed})
+        if reconnect and st.resumed:
+            # The browser lost the socket and came back: no greeting, no re-planning, just carry on listening.
+            self.agents.spawn(self.agents.plan(st, resumed_summary), "planner")
+            await self.send_json({"type": "status", "state": "listening"})
+            return
         # Planner gets a short head start so the greeting can use the plan.
         plan = self.agents.spawn(self.agents.plan(st, resumed_summary), "planner")
         try:
@@ -239,6 +255,7 @@ class VoiceConnection:
         s = self.settings()
         t0 = time.perf_counter()
         await self.send_json({"type": "status", "state": "transcribing"})
+        await self.stage("stt")
         a = s.get("audio", {})
         mode = a.get("noise_filter", "off")
         noise_only = False
@@ -263,7 +280,9 @@ class VoiceConnection:
         except Exception as e:
             log.exception("STT failed")
             await self.send_json({"type": "error", "where": "stt", "message": str(e)[:300]})
-            await self.send_json({"type": "status", "state": "listening"})
+            if not self._busy():
+                await self.send_json({"type": "status", "state": "listening"})
+                await self.stage("idle")
             if self.pending_text:
                 self._hold(int(s["conversation"].get("turn_wait_ms", 1500)))
             return
@@ -273,13 +292,22 @@ class VoiceConnection:
             text = ""
         text = self._take_pending(text)
         if not text:
-            await self.send_json({"type": "status", "state": "listening"})
+            if self.dropped_reply:
+                # Barge-in fired on noise while the model was still thinking, and this clip held no words:
+                # the learner's last turn is still unanswered, so answer it now instead of going silent.
+                log.info("re-running the reply that was cancelled by a noise barge-in")
+                await self.start_reply(greeting=False)
+                return
+            if not self._busy():  # never clobber the "thinking" display of a reply that is still on its way
+                await self.send_json({"type": "status", "state": "listening"})
+                await self.stage("idle")
             return
         c = s["conversation"]
         if c.get("smart_turn", True) and sounds_unfinished(text):
             self.pending_text = text
             self._hold(int(c.get("turn_wait_ms", 1500)), stt_ms)
             await self.send_json({"type": "status", "state": "listening", "hold": True})
+            await self.stage("hold", wait_ms=int(c.get("turn_wait_ms", 1500)), text=text[-60:])
             return
         await self.on_user_text(text, stt_ms=stt_ms)
 
@@ -320,6 +348,8 @@ class VoiceConnection:
     async def interrupt(self):
         task = self.reply_task
         if task and not task.done():
+            if not self._reply_output:
+                self.dropped_reply = True
             task.cancel()
             try:
                 await task
@@ -372,6 +402,8 @@ class VoiceConnection:
 
     async def start_reply(self, greeting: bool, stt_ms: int | None = None):
         await self.interrupt()
+        self.dropped_reply = False
+        self._reply_output = False
         self.rid += 1
         self.reply_task = asyncio.create_task(self._reply(self.rid, greeting, stt_ms))
 
@@ -427,17 +459,20 @@ class VoiceConnection:
                 if finished and not carry:
                     return
 
+        cur_cfg = chat_cfg
         spk = asyncio.create_task(speaker())
         await self.send_json({"type": "status", "state": "thinking", "rid": rid})
+        await self.stage("llm", rid=rid)
         try:
             async def pump(messages: list[dict], allow_marker: bool) -> tuple[str | None, str]:
                 """Stream one LLM call and speak sentences as they complete. If the model ends with a
                 [[TOOL: ...]] marker (never shown or spoken) the marker text is returned with what was said."""
                 nonlocal full
                 tail, held, marker, said = "", "", None, ""
-                async for delta in llm.stream_chat(chat_cfg, secrets.get("llm_chat"), messages, usage=st.usage["chat"]):
+                async for delta in llm.stream_chat(cur_cfg, secrets.get("llm_chat"), messages, usage=st.usage["chat"]):
                     if "llm_first_ms" not in metrics:
                         metrics["llm_first_ms"] = int((time.perf_counter() - t0) * 1000)
+                        await self.stage("voice", rid=rid)
                     if marker is not None:
                         marker += delta
                         continue
@@ -449,6 +484,7 @@ class VoiceConnection:
                         elif text.endswith("["):
                             text, held = text[:-1], "["
                     if text:
+                        self._reply_output = True
                         full += text
                         said += text
                         tail += text
@@ -474,7 +510,9 @@ class VoiceConnection:
                 rounds += 1
                 name, args = call
                 await self.send_json({"type": "agent", "name": name, "state": "running"})
+                await self.stage("tool", name=name)
                 result = await tools_mod.run(by_name, name, args, s)
+                await self.stage("llm", rid=rid)
                 await self.send_json({"type": "agent", "name": name, "state": "done"})
                 more = rounds < 3
                 follow = (f'(Result of tool "{name}":\n{result or "no result"}\n\nNow tell me what you found in 1 to 3 short '
@@ -484,6 +522,15 @@ class VoiceConnection:
                 extra += [{"role": "assistant", "content": said.strip() or "One moment."}, {"role": "user", "content": follow}]
                 full = full.rstrip() + " "
                 marker, said = await pump(self.build_messages(False, tool_list if more else None) + extra, more)
+            if not full.strip() and not marker:
+                # The model answered 200 but said nothing (reasoning-only / empty content). Ask once more, then say so.
+                log.warning("LLM returned an empty reply; retrying once")
+                await self.stage("llm", rid=rid)
+                # a reasoning model may have used up max_tokens on thinking: allow far more this time
+                cur_cfg = {**chat_cfg, "max_tokens": max(int(chat_cfg.get("max_tokens", 220)) * 5, 1200)}
+                marker, said = await pump(self.build_messages(greeting, []) + extra, False)
+                if not full.strip():
+                    await self.send_json({"type": "error", "where": "llm", "message": "The model returned an empty reply twice. Say it again, or check the model in Settings."})
             await q.put(None)
             await spk
             metrics["total_ms"] = int((time.perf_counter() - t0) * 1000)
@@ -492,6 +539,7 @@ class VoiceConnection:
                 st.history.append({"role": "assistant", "text": text})
                 self.db.add_turn(st.session_id, "assistant", text)
             await self.send_json({"type": "assistant_done", "rid": rid, "text": text, "metrics": metrics})
+            await self.stage("idle")
             await self.send_usage()
         except asyncio.CancelledError:
             spk.cancel()

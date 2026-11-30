@@ -115,7 +115,7 @@ DEFAULTS: dict[str, Any] = {
     },
     # Tools the partner may call mid-conversation (see server/tools.py). "enabled" maps tool name -> on/off;
     # MCP servers: [{"id", "name", "url"}] (bearer token, if any, is the secret "mcp_<id>").
-    "tools": {"enabled": {"web_search": False}, "mcp_servers": []},
+    "tools": {"enabled": {"web_search": False, "recall_history": True}, "mcp_servers": []},
     "audio": {
         # Background-noise filter (RNNoise on the server CPU): off | gate (drop clips that are only noise) |
         # clean (gate + send denoised audio to STT). min_voiced_ms = least speech a clip needs to count.

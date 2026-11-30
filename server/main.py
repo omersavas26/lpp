@@ -26,6 +26,7 @@ logging.basicConfig(level=os.environ.get("EP_LOG_LEVEL", "INFO"), format="%(asct
 log = logging.getLogger("english-partner")
 
 db = Database()
+tools_mod.DB = db
 active: set = set()
 WEB_DIR = config.ROOT / "web"
 

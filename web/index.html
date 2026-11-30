@@ -56,6 +56,7 @@
               <span class="orb-core"><span class="orb-label" id="orbLabel">Start</span></span>
             </button>
             <div class="status" id="status" role="status">Press start and just talk.</div>
+            <div class="pipe hidden" id="pipe" aria-hidden="true"></div>
             <div class="resume-banner hidden" id="resumeBanner">
               Continuing: <b id="resumeTitle"></b>
               <button class="link" id="resumeCancel">start fresh instead</button>
@@ -63,7 +64,7 @@
             <div class="talk-controls">
               <label class="speed" title="How fast your partner speaks">
                 <span>Voice speed</span>
-                <input type="range" id="speedRange" min="0.6" max="1.3" step="0.05" value="0.9" />
+                <input type="range" id="speedRange" min="0.5" max="1.3" step="0.05" value="0.9" />
                 <output id="speedVal">0.90×</output>
               </label>
               <label class="mic-pick"><span>Mic</span><select id="micSelect"><option value="">System default</option></select></label>
@@ -74,6 +75,7 @@
               <button class="ghost small-btn" id="muteBtn" disabled>Mute mic</button>
             </div>
           </div>
+          <div class="card summary-card hidden" id="summaryCard" aria-live="polite"></div>
           <div class="card chat">
             <div id="transcript" class="transcript"><p class="empty">Your conversation shows up here.</p></div>
             <form id="textForm" class="text-form">

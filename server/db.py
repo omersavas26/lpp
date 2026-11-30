@@ -6,6 +6,7 @@ via sqlite-vec is used when embeddings are enabled in settings.
 from __future__ import annotations
 
 import json
+import re
 import logging
 import sqlite3
 import struct
@@ -462,6 +463,40 @@ class Database:
             except sqlite3.OperationalError:
                 log.exception("fts search failed")
         return results[:k]
+
+    def recall(self, query: str = "", days: float | None = None, limit: int = 8) -> str:
+        """Past conversations as plain text for the model: matching transcript lines (newest context first) plus what is
+        remembered about the learner. No query = a digest of the most recent sessions."""
+        fmt = lambda ts: time.strftime("%d %b %Y", time.localtime(ts))
+        since = (_now() - float(days) * 86400) if days else 0.0
+        words = [w for w in re.findall(r"\w+", (query or "").lower()) if len(w) >= 3][:6]
+        out: list[str] = []
+        if not words:
+            rows = self._query("SELECT title, created_at, summary, turn_count FROM sessions WHERE created_at>=? "
+                               "ORDER BY created_at DESC LIMIT ?", (since, limit))
+            for r in rows:
+                out.append(f"- {fmt(r['created_at'])} · {r['title']} ({r['turn_count']} turns): {(r['summary'] or 'no summary').strip()[:200]}")
+            return "Recent sessions:\n" + "\n".join(out) if out else "No earlier sessions found."
+        cond = " OR ".join("lower(t.text) LIKE ?" for _ in words)
+        rows = self._query(
+            f"SELECT t.role, t.text, t.created_at, s.title FROM turns t JOIN sessions s ON s.id=t.session_id "
+            f"WHERE t.created_at>=? AND ({cond}) ORDER BY t.created_at DESC LIMIT 80", (since, *[f"%{w}%" for w in words]))
+        scored = sorted(rows, key=lambda r: -sum(w in r["text"].lower() for w in words))[:limit]
+        for r in sorted(scored, key=lambda r: r["created_at"]):
+            who = "Learner" if r["role"] == "user" else "Partner"
+            out.append(f"- {fmt(r['created_at'])} · {r['title']} · {who}: {r['text'].strip()[:220]}")
+        sums = self._query(f"SELECT title, created_at, summary FROM sessions WHERE created_at>=? AND summary IS NOT NULL AND ("
+                           + " OR ".join("lower(summary) LIKE ?" for _ in words) + ") ORDER BY created_at DESC LIMIT 3",
+                           (since, *[f"%{w}%" for w in words]))
+        for r in sums:
+            out.append(f"- {fmt(r['created_at'])} · session summary \"{r['title']}\": {r['summary'].strip()[:200]}")
+        mem = self.search(query, k=4)
+        text = ""
+        if out:
+            text += "Matching moments from past conversations:\n" + "\n".join(out)
+        if mem:
+            text += ("\n\n" if text else "") + "What is remembered about the learner:\n" + "\n".join(f"- {m['text']}" for m in mem)
+        return text or "Nothing about that in the past conversations."
 
     def totals(self) -> dict:
         r = self._query("SELECT COUNT(*) AS sessions, COALESCE(SUM(talk_seconds), 0) AS talk_seconds, "

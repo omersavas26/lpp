@@ -99,6 +99,10 @@ async def complete(cfg: dict, api_key: str, messages: list[dict], max_tokens: in
         max_tokens=max_tokens,
     )
     text = resp.choices[0].message.content or ""
+    if not text.strip() and max_tokens < 4000:
+        # Reasoning models can spend the whole token budget on thinking and return empty content: give them more room.
+        log.warning("empty reply (finish_reason=%s); retrying with a bigger token budget", resp.choices[0].finish_reason)
+        return await complete(cfg, api_key, messages, min(max_tokens * 4, 4000), usage)
     if resp.usage:
         add_usage(usage, resp.usage.prompt_tokens or 0, resp.usage.completion_tokens or 0, False)
     else:

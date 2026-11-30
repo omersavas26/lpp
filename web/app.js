@@ -159,20 +159,15 @@ async function startSession(resumeId) {
   setState("thinking", t("Connecting…"));
   $("#transcript").innerHTML = "";
   $("#agents").innerHTML = "";
+  summaryCard().classList.add("hidden");
   statsStart();
   T.ctx = T.ctx || new (window.AudioContext || window.webkitAudioContext)();
   await T.ctx.resume();
   api("/api/models/preload", { method: "POST" }).catch(() => {});
   keepAwake(true);
 
-  const proto = location.protocol === "https:" ? "wss" : "ws";
-  const ws = new WebSocket(`${proto}://${location.host}/ws`);
-  ws.binaryType = "arraybuffer";
-  T.ws = ws;
-  ws.onopen = () => ws.send(JSON.stringify({ type: "start", session_id: resumeId || null }));
-  ws.onmessage = (ev) => (typeof ev.data === "string" ? onEvent(JSON.parse(ev.data)) : onAudio(ev.data));
-  ws.onclose = () => { if (T.running) cleanup(t("Disconnected.")); };
-  ws.onerror = () => setState("idle", t("Could not connect to the server."));
+  T.retries = 0;
+  connectWs(resumeId, false);
 
   try {
     await startVAD();
@@ -185,11 +180,71 @@ async function startSession(resumeId) {
   $("#muteBtn").disabled = !T.vad;
 }
 
+/* One websocket = one live session on the server. If it drops mid-session (server restart, network blip, proxy)
+   we reconnect by ourselves and continue the SAME session (history comes back from the database), no greeting. */
+function connectWs(resumeId, reconnect) {
+  const proto = location.protocol === "https:" ? "wss" : "ws";
+  const ws = new WebSocket(`${proto}://${location.host}/ws`);
+  ws.binaryType = "arraybuffer";
+  T.ws = ws;
+  let opened = false;
+  ws.onopen = () => { opened = true; ws.send(JSON.stringify({ type: "start", session_id: resumeId || null, reconnect })); };
+  ws.onmessage = (ev) => {
+    if (typeof ev.data !== "string") return onAudio(ev.data);
+    const m = JSON.parse(ev.data);
+    if (m.type === "session") T.retries = 0;
+    onEvent(m);
+  };
+  ws.onclose = () => {
+    if (!T.running || T.ws !== ws) return;
+    const sid = T.sessionId || resumeId;
+    if (!sid || T.retries >= 6) return cleanup(t(opened ? "Disconnected." : "Could not connect to the server."));
+    stopPlayback(true);
+    const wait = Math.min(1000 * 2 ** T.retries, 10000);
+    T.retries++;
+    setState("thinking", t("Connection lost. Reconnecting…"));
+    setTimeout(() => { if (T.running && T.ws === ws) { $("#transcript").innerHTML = ""; connectWs(sid, true); } }, wait);
+  };
+}
+
 /* Keep the tab alive while a session runs: a Web Lock stops Chrome/Edge from freezing or discarding it in the
    background, a Wake Lock stops the screen from sleeping (the browser drops it when the tab is hidden, so it is
    re-acquired when the tab comes back). The WebSocket + live mic also exempt the tab from throttling. */
-const KA = { release: null, wake: null };
+const KA = { release: null, wake: null, osc: null, timer: null, pong: 0 };
+/* Browsers freeze or throttle a tab that looks idle (memory pressure, background). Besides the locks above we
+   (1) play an inaudible tone so the tab counts as "playing audio", (2) ping the server every 8 s so the socket
+   is never idle, and (3) every 4 s check that the audio context and the microphone are still alive and revive them. */
+function keepAlive(on) {
+  clearInterval(KA.timer); KA.timer = null;
+  try { KA.osc?.stop(); } catch (_) {}
+  KA.osc = null;
+  if (!on || !T.ctx) return;
+  try {
+    const o = T.ctx.createOscillator(), g = T.ctx.createGain();
+    o.frequency.value = 30; g.gain.value = 0.0004;
+    o.connect(g); g.connect(T.ctx.destination); o.start(); KA.osc = o;
+  } catch (_) {}
+  KA.pong = Date.now();
+  let n = 0;
+  KA.timer = setInterval(async () => {
+    if (!T.running) return;
+    if (T.ctx && T.ctx.state !== "running") { try { await T.ctx.resume(); } catch (_) {} }
+    const tr = T.vad?.stream?.getAudioTracks?.()[0];
+    if (T.vad && tr && tr.readyState === "ended" && !KA.fixing) {
+      KA.fixing = true; // the OS/browser took the microphone away: take it back
+      try { await T.vad.destroy(); } catch (_) {}
+      T.vad = null;
+      try { await startVAD(); if (T.muted) await T.vad.pause(); } catch (_) {}
+      KA.fixing = false;
+    }
+    if (T.ws && T.ws.readyState === 1 && n++ % 2 === 0) {
+      T.ws.send(JSON.stringify({ type: "ping" }));
+      if (Date.now() - KA.pong > 45000) { try { T.ws.close(); } catch (_) {} } // silent socket = dead: say so
+    }
+  }, 4000);
+}
 async function keepAwake(on) {
+  keepAlive(on);
   if (!on) {
     KA.release?.(); KA.release = null;
     try { await KA.wake?.release(); } catch (_) {}
@@ -313,6 +368,7 @@ async function onAudio(buf) {
   src.start(start);
   T.nextTime = start + decoded.duration;
   T.sources.push(src);
+  if (PIPE.cur && PIPE.cur !== "speaking") setStage({ name: "speaking" });
   setState("speaking", t("Speaking… (just talk to interrupt)"));
   src.onended = () => {
     T.sources = T.sources.filter((s) => s !== src);
@@ -329,9 +385,48 @@ function maybeBackToListening() {
 
 const agentState = {};
 function renderAgents() {
-  $("#agents").innerHTML = Object.entries(agentState)
+  const errs = Object.entries(agentState).filter(([, s]) => s.state === "error" && s.error)
+    .map(([n, s]) => `<div class="small agent-err">${esc(n)}: ${esc(s.error)}</div>`).join("");
+  $("#agents").innerHTML = (Object.entries(agentState)
     .map(([n, s]) => `<span class="chip ${s.state}" title="${esc(s.error || "")}">${esc(n)} · ${esc(s.state)}</span>`)
-    .join("") || `<span class="muted small">${esc(t("idle"))}</span>`;
+    .join("") || `<span class="muted small">${esc(t("idle"))}</span>`) + errs;
+}
+
+/* What is the server waiting for right now? Driven by "stage" events; the active step counts up live. */
+const PIPE = { cur: null, t0: 0, info: {}, done: {}, timer: null };
+const PIPE_STEPS = [["stt", "Hearing you"], ["hold", "Waiting for you"], ["llm", "Model"], ["tool", "Tool"], ["voice", "Voice"]];
+function setStage(m) {
+  const now = performance.now();
+  if (!PIPE.cur || PIPE.cur === "speaking" || m.name === "stt") PIPE.done = {};  // a new turn starts from zero
+  else if (PIPE.cur !== m.name) PIPE.done[PIPE.cur] = (PIPE.done[PIPE.cur] || 0) + now - PIPE.t0;
+  PIPE.cur = m.name === "idle" ? null : m.name;
+  PIPE.t0 = now; PIPE.info = m;
+  clearInterval(PIPE.timer);
+  if (PIPE.cur && PIPE.cur !== "speaking") PIPE.timer = setInterval(renderPipe, 200);
+  renderPipe();
+}
+function renderPipe() {
+  const el = $("#pipe");
+  const el_s = (performance.now() - PIPE.t0) / 1000;
+  const shown = PIPE_STEPS.filter(([k]) => k !== "tool" || PIPE.cur === "tool" || PIPE.done.tool != null);
+  if (!T.running || (!PIPE.cur && !Object.keys(PIPE.done).length)) { el.classList.add("hidden"); return; }
+  el.classList.remove("hidden");
+  const slow = PIPE.cur === "llm" && el_s > 8;
+  el.innerHTML = shown.map(([k, label]) => {
+    const active = PIPE.cur === k, d = PIPE.done[k];
+    const name = k === "tool" && PIPE.info.name && active ? PIPE.info.name : t(label);
+    const val = active ? (k === "hold" ? Math.max(0, (PIPE.info.wait_ms || 0) / 1000 - el_s) : el_s) : d != null ? d / 1000 : null;
+    return `<span class="step ${active ? "active" + (slow ? " slow" : "") : d != null ? "done" : ""}">${esc(name)}${val != null ? " " + val.toFixed(1) + " s" : ""}</span>`;
+  }).join("");
+  // Say it in words too (this wins over the generic orb text while we are waiting on something).
+  const msg = {
+    stt: t("Transcribing what you said…"),
+    hold: t("Waiting in case you are not finished…"),
+    llm: t("Waiting for the model…") + (slow ? " " + t("It is slow: check Settings → Conversation LLM.") : ""),
+    tool: t("Using {name}…", { name: PIPE.info.name || "" }),
+    voice: t("Preparing the voice…"),
+  }[PIPE.cur];
+  if (msg && (T.state === "thinking" || T.state === "listening")) $("#status").textContent = msg;
 }
 
 function onEvent(m) {
@@ -340,7 +435,8 @@ function onEvent(m) {
       T.sessionId = m.session.id;
       if (m.totals) ST.total = m.totals.talk_seconds;
       for (const t of m.history || []) addMsg(t.role, t.text);
-      if (m.resumed) addMsg("assistant", t("— continuing previous session —"));
+      if (m.reconnected) { addMsg("notice", t("Reconnected.")); setState("listening", t("Listening…")); }
+      else if (m.resumed) addMsg("assistant", t("— continuing previous session —"));
       break;
     case "plan":
       $("#planText").textContent = m.session_plan || t("No plan (memory off or planner unavailable).");
@@ -356,6 +452,12 @@ function onEvent(m) {
         if (m.hold) setState("listening", t("Go on, I'm listening…"));
         else maybeBackToListening();
       }
+      break;
+    case "pong":
+      KA.pong = Date.now();
+      break;
+    case "stage":
+      setStage(m);
       break;
     case "user_text": {
       addMsg("user", m.text, m.stt_ms != null ? `STT ${m.stt_ms} ms` : "");
@@ -402,8 +504,8 @@ function onEvent(m) {
       addMsg("assistant", "⚠ " + t("{w} error: {m}", { w: m.where.toUpperCase(), m: m.message }) + t({ llm: " — check Settings → Conversation LLM", stt: " — check Settings → Speech to text", tts: " — check Settings → Text to speech" }[m.where] || ""));
       if (m.where === "llm") { T.replyDone = true; maybeBackToListening(); }
       break;
-    case "summary":
-      showSummary(m.data);
+    case "summary":  // normally handled by endSession's detached connection
+      renderSummary(m.data);
       cleanup(t("Session saved. Press start for a new one."));
       break;
   }
@@ -416,11 +518,23 @@ function showMetrics(x) {
 }
 
 async function endSession() {
-  if (!T.ws || T.ws.readyState !== 1) return cleanup(t("Stopped."));
-  stopPlayback(true);
-  if (T.vad) { await T.vad.pause(); }
-  T.ws.send(JSON.stringify({ type: "end" }));
-  setState("thinking", t("Writing your session summary…"));
+  const ws = T.ws;
+  if (!ws || ws.readyState !== 1) return cleanup(t("Stopped."));
+  ws.send(JSON.stringify({ type: "end" }));
+  // Detach this connection from the UI: from now on it only waits for ITS summary, so a new session can start right away.
+  T.ws = null;
+  let got = false;
+  const finish = () => { try { ws.close(); } catch (_) {} };
+  ws.onmessage = (ev) => {
+    if (typeof ev.data !== "string") return;
+    const m = JSON.parse(ev.data);
+    if (m.type === "summary") { got = true; renderSummary(m.data); finish(); }
+    else if (m.type === "error" && m.where === "summary") { got = true; renderSummary(null, m.message); finish(); }
+  };
+  ws.onclose = ws.onerror = () => { if (!got) { got = true; renderSummary(null, t("Disconnected.")); } };
+  setTimeout(() => { if (!got) { got = true; renderSummary(null, t("The summary took too long. It is still saved in Sessions if it finishes.")); } }, 90000);
+  summaryPending();
+  await cleanup(t("Session saved. Press start for a new one."));
 }
 
 async function cleanup(msg) {
@@ -437,22 +551,38 @@ async function cleanup(msg) {
   $("#textInput").disabled = true;
   $("#textSend").disabled = true;
   $("#muteBtn").disabled = true;
+  PIPE.cur = null; PIPE.done = {}; clearInterval(PIPE.timer); $("#pipe").classList.add("hidden");
   setState("idle", msg);
 }
 
-function showSummary(d) {
-  if (!d) { openModal(`<h2>${esc(t("Session ended"))}</h2><p class='muted'>${esc(t("Too short for a summary."))}</p>`); return; }
-  const list = (arr, f) => (arr && arr.length ? `<ul>${arr.map(f).join("")}</ul>` : "<p class='muted small'>—</p>");
-  openModal(`
-    <h2 dir="auto">${esc(d.title || t("Session summary"))}</h2>
-    <p>${esc(d.summary || "")}</p>
-    <h3>${esc(t("Fix these"))}</h3>
-    ${list(d.top_mistakes, (m) => `<li><s>${esc(m.original)}</s> → <b>${esc(m.corrected)}</b> <span class="muted small">${esc(m.tip || "")}</span></li>`)}
-    <h3>${esc(t("New words"))}</h3>
-    ${list(d.new_words, (w) => `<li><b>${esc(w.phrase)}</b> <span class="muted">— ${esc(w.meaning || "")}</span></li>`)}
-    <h3>${esc(t("Next time"))}</h3><p>${esc(d.next_topic || "")}</p>
-    <p class="muted">${esc(d.encouragement || "")}</p>`);
+const summaryCard = () => $("#summaryCard");
+function summaryPending() {
+  const c = summaryCard();
+  c.innerHTML = `<div class="sum-head"><span class="dots"><i></i><i></i><i></i></span><span class="muted">${esc(t("Writing your session summary…"))}</span></div>`;
+  c.classList.remove("hidden");
 }
+function renderSummary(d, err) {
+  const c = summaryCard();
+  const close = `<button class="ghost small-btn sum-close" id="sumClose">${esc(t("Close"))}</button>`;
+  if (!d) {
+    c.innerHTML = `<div class="sum-head"><b>${esc(t("Session ended"))}</b>${close}</div><p class="muted">${esc(err || t("Too short for a summary."))}</p>`;
+  } else {
+    const list = (arr, f) => (arr && arr.length ? `<ul>${arr.map(f).join("")}</ul>` : "<p class='muted small'>—</p>");
+    c.innerHTML = `
+      <div class="sum-head"><h2 dir="auto">${esc(d.title || t("Session summary"))}</h2>${close}</div>
+      <p>${esc(d.summary || "")}</p>
+      <h3>${esc(t("Fix these"))}</h3>
+      ${list(d.top_mistakes, (m) => `<li><s>${esc(m.original)}</s> → <b>${esc(m.corrected)}</b> <span class="muted small">${esc(m.tip || "")}</span></li>`)}
+      <h3>${esc(t("New words"))}</h3>
+      ${list(d.new_words, (w) => `<li><b>${esc(w.phrase)}</b> <span class="muted">— ${esc(w.meaning || "")}</span></li>`)}
+      <h3>${esc(t("Next time"))}</h3><p>${esc(d.next_topic || "")}</p>
+      <p class="muted">${esc(d.encouragement || "")}</p>`;
+  }
+  c.classList.remove("hidden");
+  $("#sumClose").addEventListener("click", () => c.classList.add("hidden"));
+  loadMemoryIfVisible();
+}
+const loadMemoryIfVisible = () => { if ($("#tab-memory").classList.contains("active")) loadMemory(); };
 function openModal(html) { $("#modalBody").innerHTML = html; $("#modal").classList.remove("hidden"); }
 $("#modalClose").addEventListener("click", () => $("#modal").classList.add("hidden"));
 $("#modal").addEventListener("click", (e) => { if (e.target.id === "modal") $("#modal").classList.add("hidden"); });

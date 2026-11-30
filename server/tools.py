@@ -37,7 +37,23 @@ async def _web_search(args: dict, s: dict) -> str:
     return "\n".join(f"- {h['title']}: {h['content']}" for h in hits)
 
 
+DB = None  # set by main.py: the app's Database, for the history tool
+
+
+async def _recall_history(args: dict, s: dict) -> str:
+    if DB is None:
+        return "ERROR: history is not available"
+    try:
+        days = float(args["days"]) if args.get("days") not in (None, "") else None
+    except (TypeError, ValueError):
+        days = None
+    return await asyncio.to_thread(DB.recall, str(args.get("query", "")).strip(), days)
+
+
 BUILTIN = [
+    Tool("recall_history", "Look through our PAST conversations and what you remember about the learner: what we talked about, "
+         "what they said on a given day, what they told you before. Leave query empty for a digest of the latest sessions.",
+         {"query": "keywords to look for (optional)", "days": "only the last N days (optional)"}, _recall_history),
     Tool("web_search", "Look up current information on the web: news headlines, recent events, scores, weather, facts.",
          {"query": "concise search query"}, _web_search),
 ]
