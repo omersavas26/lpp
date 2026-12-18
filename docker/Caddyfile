@@ -5,6 +5,10 @@
 # SITE_ADDRESS = the server's IP or hostname that the browser uses. "tls internal" = Caddy's own CA (self-signed).
 {$SITE_ADDRESS}:8443 {
 	tls internal
+	# Kimlik dogrulama: BASIC_AUTH_USER / BASIC_AUTH_HASH (bcrypt) .env'den gelir; ikisi de zorunlu.
+	basic_auth {
+		{$BASIC_AUTH_USER} {$BASIC_AUTH_HASH}
+	}
 	reverse_proxy lpp:7860 {
 		flush_interval -1
 	}

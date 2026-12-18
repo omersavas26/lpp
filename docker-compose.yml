@@ -13,13 +13,15 @@ services:
       - ./data/models:/data/models   # local speech models (shared with the plain app; downloads land here)
     expose: ["7860"]
   caddy:
-    image: caddy:2-alpine
+    image: caddy:2.11.9-alpine
     restart: unless-stopped
     depends_on: [lpp]
     ports:
       - "${HTTPS_PORT:-8444}:8443"
     environment:
       SITE_ADDRESS: ${SITE_ADDRESS:-localhost}
+      BASIC_AUTH_USER: ${BASIC_AUTH_USER:?BASIC_AUTH_USER .env icinde tanimli olmali}
+      BASIC_AUTH_HASH: ${BASIC_AUTH_HASH:?BASIC_AUTH_HASH .env icinde tanimli olmali}
     volumes:
       - ./docker/Caddyfile:/etc/caddy/Caddyfile:ro
       - caddy-data:/data
