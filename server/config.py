@@ -26,6 +26,16 @@ SETTINGS_PATH = DATA_DIR / "settings.json"
 SECRETS_FALLBACK = DATA_DIR / "secrets.json"
 KEYRING_SERVICE = "english-partner"
 
+# Access control (see server/main.py TokenGate). LPP_API_TOKEN is required; LPP_DEV_NO_AUTH=1 is the explicit
+# local-development escape hatch (no token needed). Caddy injects the token; the browser never sees it.
+API_TOKEN = os.environ.get("LPP_API_TOKEN", "")
+DEV_NO_AUTH = os.environ.get("LPP_DEV_NO_AUTH") == "1"
+# Stdio MCP servers run local commands: creating/changing them through the API is off unless this is set.
+# Edit data/settings.json on disk instead (that is the intended way to add one).
+ALLOW_STDIO_MCP_API = os.environ.get("LPP_ALLOW_STDIO_MCP_API") == "1"
+# Loopback URLs (localhost, 127.x, ::1) are refused for API-set endpoints unless this is set.
+ALLOW_LOOPBACK_URLS = os.environ.get("LPP_ALLOW_LOOPBACK_URLS") == "1"
+
 # Names of the secrets the app knows about (one API key per provider slot).
 SECRET_NAMES = ("llm_chat", "llm_background", "stt", "tts", "embeddings")
 
@@ -233,6 +243,18 @@ class SettingsStore:
         self._listeners.append(fn)
 
 
+def _write_fallback(data: dict) -> None:
+    """Write data/secrets.json readable by the owner only (0600), also when the file already existed."""
+    SECRETS_FALLBACK.parent.mkdir(parents=True, exist_ok=True)
+    fd = os.open(SECRETS_FALLBACK, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        json.dump(data, f, indent=2)
+    try:
+        os.chmod(SECRETS_FALLBACK, 0o600)
+    except OSError:
+        pass  # e.g. Windows: POSIX modes do not apply
+
+
 class Secrets:
     """API keys: env var > OS keyring > data/secrets.json fallback."""
 
@@ -301,7 +323,7 @@ class Secrets:
             data[name] = value
         else:
             data.pop(name, None)
-        SECRETS_FALLBACK.write_text(json.dumps(data, indent=2), "utf-8")
+        _write_fallback(data)
 
     def masked(self) -> dict[str, dict]:
         out = {}
@@ -310,7 +332,7 @@ class Secrets:
                  + ["mcp_" + m["id"] for m in raw["tools"]["mcp_servers"]])
         for n in names:
             v = self.get(n)
-            out[n] = {"set": bool(v), "hint": ("…" + v[-4:]) if len(v) >= 8 else ("set" if v else "")}
+            out[n] = {"set": bool(v), "hint": "…" if v else ""}  # no part of the secret leaves the server
         return out
 
     @property

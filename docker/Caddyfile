@@ -11,5 +11,7 @@
 	}
 	reverse_proxy lpp:7860 {
 		flush_interval -1
+		# App token (LPP_API_TOKEN): the app refuses /api and /ws without it. Browser never sees it.
+		header_up X-LPP-Token {$LPP_API_TOKEN}
 	}
 }

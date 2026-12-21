@@ -22,6 +22,7 @@ services:
       SITE_ADDRESS: ${SITE_ADDRESS:-localhost}
       BASIC_AUTH_USER: ${BASIC_AUTH_USER:?BASIC_AUTH_USER .env icinde tanimli olmali}
       BASIC_AUTH_HASH: ${BASIC_AUTH_HASH:?BASIC_AUTH_HASH .env icinde tanimli olmali}
+      LPP_API_TOKEN: ${LPP_API_TOKEN:?LPP_API_TOKEN .env icinde tanimli olmali}
     volumes:
       - ./docker/Caddyfile:/etc/caddy/Caddyfile:ro
       - caddy-data:/data

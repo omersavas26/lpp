@@ -14,5 +14,6 @@ COPY web ./web
 COPY docker/seed_settings.py ./docker/seed_settings.py
 VOLUME /data
 EXPOSE 7860
-HEALTHCHECK --interval=30s --timeout=5s CMD python -c "import urllib.request as u;u.urlopen('http://127.0.0.1:7860/api/stats',timeout=4)"
+# / is the static UI (no token needed); /api now requires LPP_API_TOKEN
+HEALTHCHECK --interval=30s --timeout=5s CMD python -c "import urllib.request as u;u.urlopen('http://127.0.0.1:7860/',timeout=4)"
 CMD ["sh", "-c", "python docker/seed_settings.py && exec python -m server"]
