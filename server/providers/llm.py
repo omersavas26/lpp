@@ -30,7 +30,7 @@ def client(base_url: str, api_key: str) -> AsyncOpenAI:
     key = (base_url.rstrip("/"), api_key or "")
     if key not in _clients:
         # Local servers such as Ollama ignore the key but the SDK requires one.
-        _clients[key] = AsyncOpenAI(base_url=key[0], api_key=api_key or "not-needed", timeout=60, max_retries=1)
+        _clients[key] = AsyncOpenAI(base_url=key[0], api_key=api_key or "not-needed", timeout=60, max_retries=3)  # a fresh TCP connect to the LLM API fails now and then (anyio getpeername None); one retry was not enough
     return _clients[key]
 
 
