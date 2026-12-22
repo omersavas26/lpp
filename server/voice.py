@@ -70,8 +70,19 @@ def light_decision(s: dict, free_mb: int, has_stt_key: bool) -> str | None:
     return "switch" if has_stt_key else "warn"
 
 
-def split_sentences(buf: str, final: bool = False) -> tuple[list[str], str]:
-    """Pull complete sentences out of `buf`; long clauses are cut at commas."""
+FIRST_CLAUSE = re.compile(r"[,;:،؛]\s|\s?[—–]\s?")
+FIRST_MIN_CHARS = 12
+
+
+def split_sentences(buf: str, final: bool = False, first: bool = False) -> tuple[list[str], str]:
+    """Pull complete sentences out of `buf`; long clauses are cut at commas.
+    first=True (nothing spoken yet in this reply): if no sentence has ended, hand over the first clause
+    ("Yeah, I can hear you—") as soon as it is FIRST_MIN_CHARS long, so speech starts without waiting for the
+    full stop. Local TTS time grows with length (Kokoro: 27 chars ~0.9 s, 64 chars ~2 s)."""
+    if first and not final and not SENTENCE_END.search(buf):
+        m = next((m for m in FIRST_CLAUSE.finditer(buf) if m.start() >= FIRST_MIN_CHARS), None)
+        if m and re.search(r"\w", buf[: m.start()]):
+            return [buf[: m.end()].strip()], buf[m.end():]
     out: list[str] = []
     while True:
         m = SENTENCE_END.search(buf)
@@ -416,6 +427,7 @@ class VoiceConnection:
         spoken: list[str] = []
         full = ""
         q: asyncio.Queue[str | None] = asyncio.Queue()
+        queued: list[str] = []  # streamed pieces handed to the speaker (the first one is cut early, see split_sentences)
 
         async def speaker():
             """Turn queued sentences into audio chunks. Chunk size follows pacing.TtsPacer: long sentences are cut at a
@@ -489,9 +501,10 @@ class VoiceConnection:
                         said += text
                         tail += text
                         await self.send_json({"type": "assistant_delta", "rid": rid, "text": text})
-                        sentences, tail = split_sentences(tail)
+                        sentences, tail = split_sentences(tail, first=not queued)
                         for sent in sentences:
                             await q.put(sent)
+                            queued.append(sent)
                 if held:
                     full += held
                     said += held
