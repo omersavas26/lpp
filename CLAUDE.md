@@ -98,7 +98,7 @@ The client drops audio whose `rid` it has interrupted.
 
 ## Conventions
 
-- Python 3.10+, type hints, `from __future__ import annotations`, logging via `logging.getLogger(__name__)`.
+- Python 3.11–3.14 (kokoro-onnx has no 3.15 yet), type hints, `from __future__ import annotations`, logging via `logging.getLogger(__name__)`.
 - Keep the UI dependency-free (vanilla JS); keep prompts in `server/prompts/`.
 - The app must run on Windows (paths via pathlib, no shell-specific code).
 - Stay light: UI meters reuse data we already have (VAD frame scores, usage events) and poll at most every 3 s,

@@ -7,7 +7,7 @@ set "VENV=%LOCALAPPDATA%\LPP\venv"
 where py >nul 2>nul && (set PY=py -3) || (set PY=python)
 if not exist "%VENV%\Scripts\python.exe" (
   echo Creating virtual environment in %VENV% ...
-  %PY% -m venv "%VENV%" || (echo Python 3.10+ is required: https://www.python.org/downloads/ & pause & exit /b 1)
+  %PY% -m venv "%VENV%" || (echo Python 3.11 - 3.14 is required: https://www.python.org/downloads/ & pause & exit /b 1)
 )
 REM Use the venv's python directly: activate.bat hardcodes paths.
 set "PY=%VENV%\Scripts\python.exe"
